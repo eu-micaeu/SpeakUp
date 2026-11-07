@@ -445,59 +445,6 @@
         </div>
       </div>
 
-      <!-- Coluna Direita: Demonstração Animada do Chat -->
-      <div class="heroPreview heroAnim5" aria-label="Demonstração interativa do tutor de IA">
-        <div class="previewWindow">
-          <div class="previewHeader">
-            <div class="windowDots">
-              <span></span><span></span><span></span>
-            </div>
-            <div class="previewTitle">
-              <span class="onlineDot"></span>
-              SpeakUp • llama3.2
-            </div>
-            <div class="stepPills">
-              {#each [1, 2, 3] as step}
-                <button
-                  type="button"
-                  class="stepPill"
-                  class:active={previewStep >= step}
-                  on:click={() => (previewStep = step)}
-                  aria-label="Etapa {step} da demonstração"
-                ></button>
-              {/each}
-            </div>
-          </div>
-
-          <div class="previewBody">
-            <!-- Etapa 1: Mensagem do Usuário -->
-            <div class="demoMsg userDemo" class:visible={previewStep >= 1}>
-              <div class="demoMsgHeader">Você escreveu</div>
-              <p class="demoMsgText">Yesterday I <span class="errHighlight">go</span> to the cinema with my friends.</p>
-
-              <!-- Etapa 2: Correção -->
-              <div class="demoCorrectionBox" class:expanded={previewStep >= 2}>
-                <div class="demoCorrLine">
-                  <span class="corrBadge">✓ Correção</span>
-                  <span>Yesterday I <strong>went</strong> to the cinema with my friends.</span>
-                </div>
-              </div>
-            </div>
-
-            <!-- Etapa 3: Resposta do Tutor IA + Tradução -->
-            <div class="demoMsg aiDemo" class:visible={previewStep >= 3}>
-              <div class="demoMsgHeader">
-                <span>SpeakUp IA</span>
-                <span class="cefrTag">Nível B1</span>
-              </div>
-              <p class="demoMsgText">That sounds fun! Which movie did you watch together?</p>
-              <p class="demoTranslation">
-                <strong>Tradução:</strong> Isso parece divertido! Qual filme vocês assistiram juntos?
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
 
     <a href="#recursos" class="scrollHint" aria-label="Rolar para ver recursos">
