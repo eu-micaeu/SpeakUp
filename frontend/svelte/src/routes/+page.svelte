@@ -1088,35 +1088,12 @@
   }
 
   .heroTitle {
-    font-size: clamp(2.25rem, 4.2vw, 3.35rem);
+    font-size: 35px;
     font-weight: 800;
-    line-height: 1.12;
+    line-height: 1.5;
     letter-spacing: -0.03em;
     margin: 0 0 1.25rem;
-    background: linear-gradient(
-      270deg,
-      #ffffff,
-      #bfbfbf,
-      #a0a0a0,
-      #8a8a8a,
-      #bfbfbf,
-      #ffffff
-    );
-    background-size: 200% auto;
-    background-clip: text;
-    -webkit-background-clip: text;
-    color: transparent;
-    -webkit-text-fill-color: transparent;
-    animation: chromeShine 7s ease-in-out infinite;
-  }
-
-  @keyframes chromeShine {
-    0% {
-      background-position: 0% center;
-    }
-    100% {
-      background-position: -200% center;
-    }
+    color: #ffffff;
   }
 
   .heroSubtitle {
@@ -2048,7 +2025,7 @@
     }
 
     .heroTitle {
-      font-size: 2.05rem;
+      font-size: 1.65rem;
       text-align: center;
     }
 
