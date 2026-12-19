@@ -4,6 +4,7 @@ import { toast } from 'svelte-sonner';
 
 let lastRedirectToastAt = 0;
 
+/** @param {string} base64Url */
 function decodeBase64Url(base64Url) {
     const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
     const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
@@ -13,6 +14,19 @@ function decodeBase64Url(base64Url) {
             .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
             .join('')
     );
+}
+
+/**
+ * Salva o token de autenticação com atributos seguros
+ * @param {string} token
+ */
+export function setAuthTokenCookie(token) {
+    const isSecure = typeof window !== 'undefined' && window.location.protocol === 'https:';
+    Cookies.set('authToken', token, {
+        expires: 1,
+        sameSite: 'lax',
+        secure: isSecure,
+    });
 }
 
 // Recupera o valor de um cookie pelo nome

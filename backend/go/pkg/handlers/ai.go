@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 
 	"speakup/pkg/adapters/ai"
 	"speakup/pkg/config"
 	"speakup/pkg/middlewares"
+	"speakup/pkg/models"
 	"speakup/pkg/repositories"
 
 	"github.com/gin-gonic/gin"
@@ -25,12 +27,33 @@ func GenerateResponseDialog(c *gin.Context) {
 		return
 	}
 
-	db := config.GetMongoClient().Database(config.GetDBName())
-	msgRepo := repositories.NewMongoMessageRepository(db)
-	messages, err := msgRepo.FindRecentByChatID(c, request.ChatID, 10)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get chat history"})
+	userID := middlewares.GetUserIDFromContext(c)
+	if userID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
 		return
+	}
+
+	var messages []models.Message
+	chatID := strings.TrimSpace(request.ChatID)
+	if chatID != "" {
+		db := config.GetMongoClient().Database(config.GetDBName())
+		chatRepo := repositories.NewMongoChatRepository(db)
+		chat, err := chatRepo.FindByID(c, chatID)
+		if err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Chat not found"})
+			return
+		}
+		if chat.UserID != userID {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden"})
+			return
+		}
+
+		msgRepo := repositories.NewMongoMessageRepository(db)
+		messages, err = msgRepo.FindRecentByChatID(c, chatID, 10)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get chat history"})
+			return
+		}
 	}
 
 	language := middlewares.GetLanguageFromContext(c)

@@ -2,7 +2,6 @@ package middlewares
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -13,34 +12,43 @@ import (
 )
 
 type CustomClaims struct {
-	UserID string `json:"user_id"`
-	Name    string `json:"name"`
-	Email  string `json:"email"`
+	UserID   string `json:"user_id"`
+	Name     string `json:"name"`
+	Email    string `json:"email"`
 	Language string `json:"language"`
-	Level   string `json:"level"`
+	Level    string `json:"level"`
 	jwt.StandardClaims
 }
 
-var jwtKey = []byte(os.Getenv("JWT_KEY"))
+func getJWTKey() ([]byte, error) {
+	secret := strings.TrimSpace(os.Getenv("JWT_KEY"))
+	if secret == "" {
+		return nil, errors.New("JWT_KEY is not configured")
+	}
+	return []byte(secret), nil
+}
 
 // GenerateJWT generates a JWT token
 func GenerateJWT(id, name, email, language, level string) (string, error) {
+	jwtKey, err := getJWTKey()
+	if err != nil {
+		return "", err
+	}
+
 	expirationTime := time.Now().Add(24 * time.Hour)
-	
+
 	claims := &CustomClaims{
-		UserID: id,
-		Name: name,
-		Email: email,
+		UserID:   id,
+		Name:     name,
+		Email:    email,
 		Language: language,
-		Level: level,
+		Level:    level,
 		StandardClaims: jwt.StandardClaims{
 			ExpiresAt: expirationTime.Unix(),
 		},
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-
-	fmt.Println(jwtKey)
 
 	tokenString, err := token.SignedString(jwtKey)
 	if err != nil {
@@ -71,14 +79,14 @@ func AuthMiddleware() gin.HandlerFunc {
 
 		token := parts[1] // Get the actual token part
 
-		secret := os.Getenv("JWT_KEY")
-		if secret == "" {
+		secretBytes, err := getJWTKey()
+		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "JWT secret not configured"})
 			c.Abort()
 			return
 		}
 
-		claims, err := VerifyToken(token, secret)
+		claims, err := VerifyToken(token, string(secretBytes))
 		if err != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token"})
 			c.Abort()
@@ -88,7 +96,7 @@ func AuthMiddleware() gin.HandlerFunc {
 		c.Set("user_id", claims.UserID)
 		c.Set("language", claims.Language)
 		c.Set("level", claims.Level)
-		
+
 		c.Next()
 	}
 }

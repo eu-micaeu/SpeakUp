@@ -15,6 +15,7 @@ type MessageRepository interface {
 	FindByID(ctx context.Context, id string) (models.Message, error)
 	FindAll(ctx context.Context) ([]models.Message, error)
 	FindAllByChatID(ctx context.Context, chatID string) ([]models.Message, error)
+	FindByChatIDs(ctx context.Context, chatIDs []string) ([]models.Message, error)
 	FindRecentByChatID(ctx context.Context, chatID string, limit int) ([]models.Message, error)
 	Update(ctx context.Context, id string, updateDoc bson.M) error
 	Delete(ctx context.Context, id string) error
@@ -82,6 +83,22 @@ func (r *MongoMessageRepository) FindAll(ctx context.Context) ([]models.Message,
 func (r *MongoMessageRepository) FindAllByChatID(ctx context.Context, chatID string) ([]models.Message, error) {
 	opts := options.Find().SetSort(bson.D{{Key: "created_at", Value: 1}})
 	cursor, err := r.Collection.Find(ctx, bson.M{"chat_id": chatID}, opts)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+
+	var messages []models.Message
+	err = cursor.All(ctx, &messages)
+	return normalizeMessages(messages), err
+}
+
+func (r *MongoMessageRepository) FindByChatIDs(ctx context.Context, chatIDs []string) ([]models.Message, error) {
+	if len(chatIDs) == 0 {
+		return []models.Message{}, nil
+	}
+	opts := options.Find().SetSort(bson.D{{Key: "created_at", Value: 1}})
+	cursor, err := r.Collection.Find(ctx, bson.M{"chat_id": bson.M{"$in": chatIDs}}, opts)
 	if err != nil {
 		return nil, err
 	}

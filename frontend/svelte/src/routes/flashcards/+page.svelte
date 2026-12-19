@@ -2,25 +2,16 @@
   import { onMount } from "svelte";
   import Cookies from "js-cookie";
   import { goto } from "$app/navigation";
-  import { API_URL } from "../../utils/api";
+  import {
+    createFlashcard,
+    getFlashcards,
+    reviewFlashcard,
+    type Flashcard,
+  } from "../../utils/api";
   import { requireAuthOrRedirect } from "../../utils/cookies";
   import LogoutModal from "../../components/LogoutModal.svelte";
 
   let showLogoutModal = false;
-
-  interface Flashcard {
-    id: string;
-    front: string;
-    back: string;
-    context_sentence: string;
-    explanation: string;
-    ease_factor: number;
-    interval: number;
-    repetitions: number;
-    next_review: string;
-    created_at: string;
-    last_reviewed_at?: string;
-  }
 
   let flashcards: Flashcard[] = [];
   let dueCards: Flashcard[] = [];
@@ -61,15 +52,10 @@
   async function fetchFlashcards() {
     loading = true;
     try {
-      const res = await fetch(`${API_URL}/flashcards`, {
-        headers: { "X-User-ID": "default_user" }
-      });
-      if (res.ok) {
-        const raw: Flashcard[] = await res.json();
-        flashcards = raw.map(c => ({ ...c, back: formatSingleWord(c.back) }));
-        const now = new Date();
-        dueCards = flashcards.filter(c => new Date(c.next_review) <= now);
-      }
+      const raw = await getFlashcards(false);
+      flashcards = raw.map(c => ({ ...c, back: formatSingleWord(c.back) }));
+      const now = new Date();
+      dueCards = flashcards.filter(c => new Date(c.next_review) <= now);
     } catch (e) {
       console.error("Erro ao carregar flashcards:", e);
     } finally {
@@ -94,20 +80,13 @@
     if (dueCards.length === 0) return;
     const card = dueCards[currentCardIndex];
     try {
-      const res = await fetch(`${API_URL}/flashcards/${card.id}/review`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rating })
-      });
-
-      if (res.ok) {
-        isFlipped = false;
-        dueCards = dueCards.filter((_, idx) => idx !== currentCardIndex);
-        if (currentCardIndex >= dueCards.length) {
-          currentCardIndex = 0;
-        }
-        await fetchFlashcards();
+      await reviewFlashcard(card.id, rating);
+      isFlipped = false;
+      dueCards = dueCards.filter((_, idx) => idx !== currentCardIndex);
+      if (currentCardIndex >= dueCards.length) {
+        currentCardIndex = 0;
       }
+      await fetchFlashcards();
     } catch (e) {
       console.error("Erro ao registrar revisão:", e);
     }
@@ -125,32 +104,22 @@
     const formattedBack = formatSingleWord(newBack);
     isSaving = true;
     try {
-      const res = await fetch(`${API_URL}/flashcards`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-User-ID": "default_user"
-        },
-        body: JSON.stringify({
-          front: newTerm.trim(),
-          back: formattedBack,
-          context_sentence: newContext,
-          explanation: newExplanation
-        })
+      await createFlashcard({
+        front: newTerm.trim(),
+        back: formattedBack,
+        context_sentence: newContext,
+        explanation: newExplanation
       });
 
-      if (res.ok) {
-        showModal = false;
-        newTerm = "";
-        newContext = "";
-        newBack = "";
-        newExplanation = "";
-        await fetchFlashcards();
-      } else {
-        const errData = await res.json();
-        alert(errData.error || "Erro ao salvar flashcard.");
-      }
-    } catch (e) {
+      showModal = false;
+      newTerm = "";
+      newContext = "";
+      newBack = "";
+      newExplanation = "";
+      await fetchFlashcards();
+    } catch (e: any) {
+      const errMsg = e?.response?.data?.error || "Erro ao salvar flashcard.";
+      alert(errMsg);
       console.error("Erro ao salvar cartão:", e);
     } finally {
       isSaving = false;

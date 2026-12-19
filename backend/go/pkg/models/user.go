@@ -7,11 +7,12 @@ type User struct {
 	LegacyID       string    `json:"-" bson:"id,omitempty"`
 	Name           string    `json:"name" bson:"name"`
 	Email          string    `json:"email" bson:"email"`
-	Password       string    `json:"password" bson:"password"`
+	Password       string    `json:"-" bson:"password"`
 	Language       string    `json:"language" bson:"language"`
 	Level          string    `json:"level" bson:"level"`
 	ResetCodeHash  string    `json:"-" bson:"reset_code_hash,omitempty"`
 	ResetExpiresAt time.Time `json:"-" bson:"reset_expires_at,omitempty"`
+	ResetAttempts  int       `json:"-" bson:"reset_attempts,omitempty"`
 }
 
 func (u *User) Normalize() {

@@ -70,13 +70,24 @@ func (h *ChatHandler) CreateChat(c *gin.Context) {
 // @Param Authorization header string true "Bearer token"
 // @Param id path string true "Chat ID"
 // @Success 200 {object} models.Chat "Chat found"
+// @Failure 403 {object} object "Forbidden"
 // @Failure 404 {object} object "Chat not found"
 // @Router /chat/{id} [get]
 func (h *ChatHandler) GetChatById(c *gin.Context) {
+	userID := middlewares.GetUserIDFromContext(c)
+	if userID == "" {
+		utils.RespondWithError(c, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
 	id := c.Param("id")
 	chat, err := h.Repo.FindByID(c, id)
 	if err != nil {
 		utils.RespondWithError(c, http.StatusNotFound, "Chat not found")
+		return
+	}
+	if chat.UserID != userID {
+		utils.RespondWithError(c, http.StatusForbidden, "Forbidden")
 		return
 	}
 
@@ -84,8 +95,8 @@ func (h *ChatHandler) GetChatById(c *gin.Context) {
 }
 
 // GetChats godoc
-// @Summary Get all chats
-// @Description Retrieves all chats
+// @Summary Get authenticated user's chats
+// @Description Retrieves all chats belonging to the authenticated user
 // @Tags Chat
 // @Accept json
 // @Produce json
@@ -94,7 +105,13 @@ func (h *ChatHandler) GetChatById(c *gin.Context) {
 // @Failure 500 {object} object "Internal server error"
 // @Router /chat [get]
 func (h *ChatHandler) GetChats(c *gin.Context) {
-	chats, err := h.Repo.FindAll(c)
+	userID := middlewares.GetUserIDFromContext(c)
+	if userID == "" {
+		utils.RespondWithError(c, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	chats, err := h.Repo.FindAllByUserID(c, userID)
 	if err != nil {
 		utils.RespondWithError(c, http.StatusInternalServerError, "Failed to get chats")
 		return
@@ -114,22 +131,46 @@ func (h *ChatHandler) GetChats(c *gin.Context) {
 // @Param chat body models.Chat true "Updated chat object"
 // @Success 200 {object} models.Chat "Updated chat"
 // @Failure 400 {object} object "Bad request"
+// @Failure 403 {object} object "Forbidden"
+// @Failure 404 {object} object "Chat not found"
 // @Failure 500 {object} object "Internal server error"
 // @Router /chat/{id} [put]
 func (h *ChatHandler) UpdateChat(c *gin.Context) {
+	userID := middlewares.GetUserIDFromContext(c)
+	if userID == "" {
+		utils.RespondWithError(c, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
 	id := c.Param("id")
-	var chat models.Chat
-	if err := c.ShouldBindJSON(&chat); err != nil {
+	existing, err := h.Repo.FindByID(c, id)
+	if err != nil {
+		utils.RespondWithError(c, http.StatusNotFound, "Chat not found")
+		return
+	}
+	if existing.UserID != userID {
+		utils.RespondWithError(c, http.StatusForbidden, "Forbidden")
+		return
+	}
+
+	var req struct {
+		Topic string `json:"topic"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
 		utils.RespondWithError(c, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	if err := h.Repo.Update(c, id, chat); err != nil {
+	if topic := strings.TrimSpace(req.Topic); topic != "" {
+		existing.Topic = topic
+	}
+
+	if err := h.Repo.Update(c, id, existing); err != nil {
 		utils.RespondWithError(c, http.StatusInternalServerError, "Failed to update chat")
 		return
 	}
 
-	utils.RespondWithJSON(c, http.StatusOK, chat)
+	utils.RespondWithJSON(c, http.StatusOK, existing)
 }
 
 // DeleteChat godoc
@@ -141,10 +182,28 @@ func (h *ChatHandler) UpdateChat(c *gin.Context) {
 // @Param Authorization header string true "Bearer token"
 // @Param id path string true "Chat ID"
 // @Success 200 {object} object "Chat deleted successfully"
+// @Failure 403 {object} object "Forbidden"
+// @Failure 404 {object} object "Chat not found"
 // @Failure 500 {object} object "Internal server error"
 // @Router /chat/{id} [delete]
 func (h *ChatHandler) DeleteChat(c *gin.Context) {
+	userID := middlewares.GetUserIDFromContext(c)
+	if userID == "" {
+		utils.RespondWithError(c, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
 	id := c.Param("id")
+	existing, err := h.Repo.FindByID(c, id)
+	if err != nil {
+		utils.RespondWithError(c, http.StatusNotFound, "Chat not found")
+		return
+	}
+	if existing.UserID != userID {
+		utils.RespondWithError(c, http.StatusForbidden, "Forbidden")
+		return
+	}
+
 	if err := h.Repo.Delete(c, id); err != nil {
 		utils.RespondWithError(c, http.StatusInternalServerError, "Failed to delete chat")
 		return
@@ -221,11 +280,15 @@ func (h *ChatHandler) SendTurn(c *gin.Context) {
 		chatID = chat.ID
 	} else {
 		existingChat, err := h.Repo.FindByID(c, chatID)
-		if err == nil {
-			chat = existingChat
-		} else {
-			chat = models.Chat{ID: chatID, UserID: userID}
+		if err != nil {
+			utils.RespondWithError(c, http.StatusNotFound, "Conversa não encontrada")
+			return
 		}
+		if existingChat.UserID != userID {
+			utils.RespondWithError(c, http.StatusForbidden, "Acesso negado a esta conversa")
+			return
+		}
+		chat = existingChat
 		if h.MessageRepo != nil {
 			history, _ = h.MessageRepo.FindRecentByChatID(c, chatID, 10)
 		}

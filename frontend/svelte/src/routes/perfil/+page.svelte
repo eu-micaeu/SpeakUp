@@ -8,7 +8,7 @@
     } from "../../utils/api";
     import { toast } from "svelte-sonner";
     import Cookies from "js-cookie";
-    import { requireAuthOrRedirect } from "../../utils/cookies";
+    import { requireAuthOrRedirect, setAuthTokenCookie } from "../../utils/cookies";
     import LogoutModal from "../../components/LogoutModal.svelte";
 
     let showLogoutModal = false;
@@ -110,7 +110,7 @@
         try {
             const response: any = await updateUser(user.id, editForm);
             if (response && response.token) {
-                Cookies.set("authToken", response.token, { expires: 1 });
+                setAuthTokenCookie(response.token);
             }
             user = { ...user, ...editForm };
             editing = false;

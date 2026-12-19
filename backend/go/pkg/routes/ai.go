@@ -1,6 +1,8 @@
 package routes
 
 import (
+	"time"
+
 	"speakup/pkg/handlers"
 	"speakup/pkg/middlewares"
 
@@ -8,17 +10,13 @@ import (
 )
 
 func AIRoutes(router *gin.Engine) {
-
 	aiRoutes := router.Group("api/ai")
-
+	aiRoutes.Use(middlewares.AuthMiddleware(), middlewares.RateLimitByUserOrIP(30, time.Minute))
 	{
-
-		aiRoutes.POST("/generate-response-dialog", middlewares.AuthMiddleware(), handlers.GenerateResponseDialog)
-		aiRoutes.POST("/generate-response-correction", middlewares.AuthMiddleware(), handlers.GenerateResponseCorrection)
-		aiRoutes.POST("/generate-response-translation", middlewares.AuthMiddleware(), handlers.GenerateResponseTranslate)
-		aiRoutes.POST("/generate-response-topic", middlewares.AuthMiddleware(), handlers.GenerateResponseTopic)
-		aiRoutes.POST("/transcribe-audio", middlewares.AuthMiddleware(), handlers.TranscribeAudio)
-
+		aiRoutes.POST("/generate-response-dialog", handlers.GenerateResponseDialog)
+		aiRoutes.POST("/generate-response-correction", handlers.GenerateResponseCorrection)
+		aiRoutes.POST("/generate-response-translation", handlers.GenerateResponseTranslate)
+		aiRoutes.POST("/generate-response-topic", handlers.GenerateResponseTopic)
+		aiRoutes.POST("/transcribe-audio", handlers.TranscribeAudio)
 	}
-
 }

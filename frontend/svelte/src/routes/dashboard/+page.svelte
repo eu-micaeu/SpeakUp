@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import Cookies from "js-cookie";
   import { goto } from "$app/navigation";
-  import { API_URL } from "../../utils/api";
+  import { getFlashcards } from "../../utils/api";
   import { requireAuthOrRedirect } from "../../utils/cookies";
   import LogoutModal from "../../components/LogoutModal.svelte";
 
@@ -40,13 +40,8 @@
 
   async function fetchFlashcardsCount() {
     try {
-      const res = await fetch(`${API_URL}/flashcards?due=true`, {
-        headers: { "X-User-ID": "default_user" }
-      });
-      if (res.ok) {
-        const cards = await res.json();
-        dueFlashcardsCount = cards.length;
-      }
+      const cards = await getFlashcards(true);
+      dueFlashcardsCount = cards.length;
     } catch (e) {
       console.error("Erro ao buscar pendências de flashcards", e);
     }

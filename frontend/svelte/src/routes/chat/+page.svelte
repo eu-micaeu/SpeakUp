@@ -476,7 +476,7 @@
                             <div class="responseExtras">
                                 {#if msg.pending}
                                     <p class="correctionTextLine">
-                                        <span><em>Analisando gramática e gerando resposta...</em></span>
+                                        <span><em>Gerando correção...</em></span>
                                     </p>
                                 {:else if msg.correctedText}
                                     <p class="correctionTextLine">

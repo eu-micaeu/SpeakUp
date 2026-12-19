@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"speakup/pkg/adapters/ai"
+	"speakup/pkg/middlewares"
 	"speakup/pkg/models"
 	"speakup/pkg/repositories"
 
@@ -23,27 +24,42 @@ func NewFlashcardHandler(repo repositories.FlashcardRepository) *FlashcardHandle
 }
 
 func (h *FlashcardHandler) CreateFlashcard(c *gin.Context) {
-	var fc models.Flashcard
-	if err := c.ShouldBindJSON(&fc); err != nil {
+	userID := middlewares.GetUserIDFromContext(c)
+	if userID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		return
+	}
+
+	var req struct {
+		Front           string `json:"front" binding:"required"`
+		Back            string `json:"back" binding:"required"`
+		ContextSentence string `json:"context_sentence"`
+		Explanation     string `json:"explanation"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	userID := c.GetHeader("X-User-ID")
-	if userID == "" {
-		userID = fc.UserID
+	front := strings.TrimSpace(req.Front)
+	back := ai.FormatSingleWordTranslation(req.Back)
+	if front == "" || back == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Palavra e tradução são obrigatórias"})
+		return
 	}
-	if userID == "" {
-		userID = "default_user"
-	}
-	fc.UserID = userID
-	fc.Front = strings.TrimSpace(fc.Front)
-	fc.Back = ai.FormatSingleWordTranslation(fc.Back)
 
 	// Check if a flashcard for this word already exists for the user
-	if existing, err := h.Repo.FindByUserAndFront(c.Request.Context(), userID, fc.Front); err == nil && existing.ID != "" {
-		c.JSON(http.StatusConflict, gin.H{"error": "Já existe um flashcard cadastrado para a palavra '" + fc.Front + "'."})
+	if existing, err := h.Repo.FindByUserAndFront(c.Request.Context(), userID, front); err == nil && existing.ID != "" {
+		c.JSON(http.StatusConflict, gin.H{"error": "Já existe um flashcard cadastrado para a palavra '" + front + "'."})
 		return
+	}
+
+	fc := models.Flashcard{
+		UserID:          userID,
+		Front:           front,
+		Back:            back,
+		ContextSentence: strings.TrimSpace(req.ContextSentence),
+		Explanation:     strings.TrimSpace(req.Explanation),
 	}
 
 	created, err := h.Repo.Create(c.Request.Context(), fc)
@@ -56,12 +72,10 @@ func (h *FlashcardHandler) CreateFlashcard(c *gin.Context) {
 }
 
 func (h *FlashcardHandler) GetFlashcards(c *gin.Context) {
-	userID := c.GetHeader("X-User-ID")
+	userID := middlewares.GetUserIDFromContext(c)
 	if userID == "" {
-		userID = c.Query("user_id")
-	}
-	if userID == "" {
-		userID = "default_user"
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		return
 	}
 
 	dueOnly := c.Query("due") == "true"
@@ -76,6 +90,12 @@ func (h *FlashcardHandler) GetFlashcards(c *gin.Context) {
 }
 
 func (h *FlashcardHandler) ReviewFlashcard(c *gin.Context) {
+	userID := middlewares.GetUserIDFromContext(c)
+	if userID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		return
+	}
+
 	id := c.Param("id")
 	if id == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "ID é obrigatório"})
@@ -83,7 +103,7 @@ func (h *FlashcardHandler) ReviewFlashcard(c *gin.Context) {
 	}
 
 	var req struct {
-		Rating int `json:"rating" binding:"required"` // 1: Again, 2: Hard, 3: Good, 4: Easy
+		Rating int `json:"rating" binding:"required,min=1,max=4"` // 1: Again, 2: Hard, 3: Good, 4: Easy
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -94,6 +114,10 @@ func (h *FlashcardHandler) ReviewFlashcard(c *gin.Context) {
 	fc, err := h.Repo.FindByID(c.Request.Context(), id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Flashcard não encontrado"})
+		return
+	}
+	if fc.UserID != userID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Acesso negado"})
 		return
 	}
 
@@ -168,9 +192,25 @@ func (h *FlashcardHandler) ReviewFlashcard(c *gin.Context) {
 }
 
 func (h *FlashcardHandler) DeleteFlashcard(c *gin.Context) {
+	userID := middlewares.GetUserIDFromContext(c)
+	if userID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		return
+	}
+
 	id := c.Param("id")
 	if id == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "ID é obrigatório"})
+		return
+	}
+
+	fc, err := h.Repo.FindByID(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Flashcard não encontrado"})
+		return
+	}
+	if fc.UserID != userID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Acesso negado"})
 		return
 	}
 

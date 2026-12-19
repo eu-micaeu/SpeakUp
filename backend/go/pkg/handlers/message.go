@@ -16,11 +16,29 @@ import (
 )
 
 type MessageHandler struct {
-	Repo repositories.MessageRepository
+	Repo     repositories.MessageRepository
+	ChatRepo repositories.ChatRepository
 }
 
-func NewMessageHandler(repo repositories.MessageRepository) *MessageHandler {
-	return &MessageHandler{Repo: repo}
+func NewMessageHandler(repo repositories.MessageRepository, chatRepo repositories.ChatRepository) *MessageHandler {
+	return &MessageHandler{
+		Repo:     repo,
+		ChatRepo: chatRepo,
+	}
+}
+
+func (h *MessageHandler) verifyChatOwnership(c *gin.Context, chatID, userID string) (int, string) {
+	if h.ChatRepo == nil {
+		return http.StatusInternalServerError, "Chat repository not configured"
+	}
+	chat, err := h.ChatRepo.FindByID(c, chatID)
+	if err != nil {
+		return http.StatusNotFound, "Chat not found"
+	}
+	if chat.UserID != userID {
+		return http.StatusForbidden, "Forbidden"
+	}
+	return 0, ""
 }
 
 // CreateMessage creates a new message
@@ -35,6 +53,7 @@ func NewMessageHandler(repo repositories.MessageRepository) *MessageHandler {
 // @Success 201 {object} models.Message
 // @Failure 400 "Campo obrigatório faltando"
 // @Failure 401 "Não autorizado"
+// @Failure 403 "Acesso negado"
 // @Failure 500 "Erro ao criar mensagem"
 // @Router /message [post]
 func (h *MessageHandler) CreateMessage(c *gin.Context) {
@@ -47,6 +66,11 @@ func (h *MessageHandler) CreateMessage(c *gin.Context) {
 	userID := middlewares.GetUserIDFromContext(c)
 	if userID == "" {
 		utils.RespondWithError(c, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	if status, msg := h.verifyChatOwnership(c, message.ChatID, userID); status != 0 {
+		utils.RespondWithError(c, status, msg)
 		return
 	}
 
@@ -73,9 +97,16 @@ func (h *MessageHandler) CreateMessage(c *gin.Context) {
 // @Param id path string true "Message ID"
 // @Success 200 {object} models.Message
 // @Failure 401 "Não autorizado"
+// @Failure 403 "Acesso negado"
 // @Failure 404 "Mensagem não encontrada"
 // @Router /message/{id} [get]
 func (h *MessageHandler) GetMessageById(c *gin.Context) {
+	userID := middlewares.GetUserIDFromContext(c)
+	if userID == "" {
+		utils.RespondWithError(c, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
 	id := c.Param("id")
 	message, err := h.Repo.FindByID(c, id)
 	if err != nil {
@@ -83,12 +114,17 @@ func (h *MessageHandler) GetMessageById(c *gin.Context) {
 		return
 	}
 
+	if status, msg := h.verifyChatOwnership(c, message.ChatID, userID); status != 0 {
+		utils.RespondWithError(c, status, msg)
+		return
+	}
+
 	utils.RespondWithJSON(c, http.StatusOK, message)
 }
 
-// GetMessages gets all messages
-// @Summary Get all messages
-// @Description Retrieve a list of all messages
+// GetMessages gets all messages belonging to the authenticated user's chats
+// @Summary Get user's messages
+// @Description Retrieve a list of all messages belonging to the authenticated user
 // @Tags Message
 // @Accept json
 // @Produce json
@@ -99,7 +135,29 @@ func (h *MessageHandler) GetMessageById(c *gin.Context) {
 // @Failure 500 "Erro ao buscar mensagens"
 // @Router /message [get]
 func (h *MessageHandler) GetMessages(c *gin.Context) {
-	messages, err := h.Repo.FindAll(c)
+	userID := middlewares.GetUserIDFromContext(c)
+	if userID == "" {
+		utils.RespondWithError(c, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	if h.ChatRepo == nil {
+		utils.RespondWithError(c, http.StatusInternalServerError, "Chat repository not configured")
+		return
+	}
+
+	chats, err := h.ChatRepo.FindAllByUserID(c, userID)
+	if err != nil {
+		utils.RespondWithError(c, http.StatusInternalServerError, "Failed to get user chats")
+		return
+	}
+
+	chatIDs := make([]string, 0, len(chats))
+	for _, chat := range chats {
+		chatIDs = append(chatIDs, chat.ID)
+	}
+
+	messages, err := h.Repo.FindByChatIDs(c, chatIDs)
 	if err != nil {
 		utils.RespondWithError(c, http.StatusInternalServerError, "Failed to get messages")
 		return
@@ -121,10 +179,29 @@ func (h *MessageHandler) GetMessages(c *gin.Context) {
 // @Success 200 "Mensagem atualizada com sucesso"
 // @Failure 400 "Campo obrigatório faltando"
 // @Failure 401 "Não autorizado"
+// @Failure 403 "Acesso negado"
+// @Failure 404 "Mensagem não encontrada"
 // @Failure 500 "Erro ao atualizar mensagem"
 // @Router /message/{id} [put]
 func (h *MessageHandler) UpdateMessage(c *gin.Context) {
+	userID := middlewares.GetUserIDFromContext(c)
+	if userID == "" {
+		utils.RespondWithError(c, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
 	id := c.Param("id")
+	existing, err := h.Repo.FindByID(c, id)
+	if err != nil {
+		utils.RespondWithError(c, http.StatusNotFound, "Message not found")
+		return
+	}
+
+	if status, msg := h.verifyChatOwnership(c, existing.ChatID, userID); status != 0 {
+		utils.RespondWithError(c, status, msg)
+		return
+	}
+
 	var message models.Message
 	if err := c.ShouldBindJSON(&message); err != nil {
 		utils.RespondWithError(c, http.StatusBadRequest, err.Error())
@@ -167,10 +244,29 @@ func (h *MessageHandler) UpdateMessage(c *gin.Context) {
 // @Param id path string true "Message ID"
 // @Success 200 "Mensagem deletada com sucesso"
 // @Failure 401 "Não autorizado"
+// @Failure 403 "Acesso negado"
+// @Failure 404 "Mensagem não encontrada"
 // @Failure 500 "Erro ao deletar mensagem"
 // @Router /message/{id} [delete]
 func (h *MessageHandler) DeleteMessage(c *gin.Context) {
+	userID := middlewares.GetUserIDFromContext(c)
+	if userID == "" {
+		utils.RespondWithError(c, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
 	id := c.Param("id")
+	existing, err := h.Repo.FindByID(c, id)
+	if err != nil {
+		utils.RespondWithError(c, http.StatusNotFound, "Message not found")
+		return
+	}
+
+	if status, msg := h.verifyChatOwnership(c, existing.ChatID, userID); status != 0 {
+		utils.RespondWithError(c, status, msg)
+		return
+	}
+
 	if err := h.Repo.Delete(c, id); err != nil {
 		utils.RespondWithError(c, http.StatusInternalServerError, "Failed to delete message")
 		return
@@ -190,10 +286,23 @@ func (h *MessageHandler) DeleteMessage(c *gin.Context) {
 // @Param id path string true "Chat ID"
 // @Success 200 {array} models.Message
 // @Failure 401 "Não autorizado"
+// @Failure 403 "Acesso negado"
+// @Failure 404 "Chat não encontrado"
 // @Failure 500 "Erro ao buscar mensagens"
 // @Router /message/chat/{id} [get]
 func (h *MessageHandler) GetMessagesByChatId(c *gin.Context) {
+	userID := middlewares.GetUserIDFromContext(c)
+	if userID == "" {
+		utils.RespondWithError(c, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
 	chatId := c.Param("id")
+	if status, msg := h.verifyChatOwnership(c, chatId, userID); status != 0 {
+		utils.RespondWithError(c, status, msg)
+		return
+	}
+
 	messages, err := h.Repo.FindAllByChatID(c, chatId)
 	if err != nil {
 		utils.RespondWithError(c, http.StatusInternalServerError, "Failed to get messages")

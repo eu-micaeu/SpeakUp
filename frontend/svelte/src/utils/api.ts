@@ -1,6 +1,6 @@
 import axios, { AxiosError } from 'axios';
 import Cookies from 'js-cookie';
-import { requireAuthOrRedirect } from './cookies';
+import { requireAuthOrRedirect, setAuthTokenCookie } from './cookies';
 
 // For Vite / SvelteKit projects, use environment variable VITE_API_URL or PUBLIC_API_URL
 export const API_URL = import.meta.env.VITE_API_URL || import.meta.env.PUBLIC_API_URL || '/api';
@@ -79,6 +79,28 @@ interface Word {
     user_id: string;
 }
 
+export interface Flashcard {
+    id: string;
+    user_id?: string;
+    front: string;
+    back: string;
+    context_sentence: string;
+    explanation: string;
+    ease_factor: number;
+    interval: number;
+    repetitions: number;
+    next_review: string;
+    created_at: string;
+    last_reviewed_at?: string;
+}
+
+export interface CreateFlashcardPayload {
+    front: string;
+    back: string;
+    context_sentence?: string;
+    explanation?: string;
+}
+
 // Login
 export const login = async (email: string, password: string): Promise<{ token: string }> => {
     try {
@@ -87,10 +109,10 @@ export const login = async (email: string, password: string): Promise<{ token: s
             password
         });
 
-        const { token, message } = response.data;
+        const { token } = response.data;
 
         if (token) {
-            Cookies.set('authToken', token, { expires: 1 });
+            setAuthTokenCookie(token);
             return { token };
         }
 
@@ -390,6 +412,43 @@ export const deleteUser = async (userId: string): Promise<void> => {
         throw error;
     }
 }
+
+// Flashcards (authenticated via Bearer token)
+export const getFlashcards = async (dueOnly = false): Promise<Flashcard[]> => {
+    const query = dueOnly ? '?due=true' : '';
+    const response = await axios.get<Flashcard[]>(API_URL + `/flashcards${query}`, {
+        headers: {
+            Authorization: `Bearer ${Cookies.get('authToken')}`
+        }
+    });
+    return response.data;
+};
+
+export const createFlashcard = async (payload: CreateFlashcardPayload): Promise<Flashcard> => {
+    const response = await axios.post<Flashcard>(API_URL + '/flashcards', payload, {
+        headers: {
+            Authorization: `Bearer ${Cookies.get('authToken')}`
+        }
+    });
+    return response.data;
+};
+
+export const reviewFlashcard = async (id: string, rating: number): Promise<Flashcard> => {
+    const response = await axios.post<Flashcard>(API_URL + `/flashcards/${id}/review`, { rating }, {
+        headers: {
+            Authorization: `Bearer ${Cookies.get('authToken')}`
+        }
+    });
+    return response.data;
+};
+
+export const deleteFlashcard = async (id: string): Promise<void> => {
+    await axios.delete(API_URL + `/flashcards/${id}`, {
+        headers: {
+            Authorization: `Bearer ${Cookies.get('authToken')}`
+        }
+    });
+};
 
 // Transcribe audio using Whisper API
 export const transcribeAudio = async (audioBlob: Blob): Promise<string> => {

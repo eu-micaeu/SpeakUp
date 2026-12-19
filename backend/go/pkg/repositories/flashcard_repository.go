@@ -21,6 +21,7 @@ type FlashcardRepository interface {
 	FindByUserAndFront(ctx context.Context, userID string, front string) (models.Flashcard, error)
 	Update(ctx context.Context, id string, updateDoc bson.M) error
 	Delete(ctx context.Context, id string) error
+	DeleteByUserID(ctx context.Context, userID string) error
 }
 
 type MongoFlashcardRepository struct {
@@ -101,5 +102,10 @@ func (r *MongoFlashcardRepository) Update(ctx context.Context, id string, update
 
 func (r *MongoFlashcardRepository) Delete(ctx context.Context, id string) error {
 	_, err := r.Collection.DeleteOne(ctx, bson.M{"_id": id})
+	return err
+}
+
+func (r *MongoFlashcardRepository) DeleteByUserID(ctx context.Context, userID string) error {
+	_, err := r.Collection.DeleteMany(ctx, bson.M{"user_id": userID})
 	return err
 }

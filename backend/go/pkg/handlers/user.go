@@ -20,12 +20,27 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+const maxPasswordResetAttempts = 5
+
 type UserHandler struct {
-	Repo repositories.UserRepository
+	Repo          repositories.UserRepository
+	ChatRepo      repositories.ChatRepository
+	MessageRepo   repositories.MessageRepository
+	FlashcardRepo repositories.FlashcardRepository
 }
 
-func NewUserHandler(repo repositories.UserRepository) *UserHandler {
-	return &UserHandler{Repo: repo}
+func NewUserHandler(
+	repo repositories.UserRepository,
+	chatRepo repositories.ChatRepository,
+	messageRepo repositories.MessageRepository,
+	flashcardRepo repositories.FlashcardRepository,
+) *UserHandler {
+	return &UserHandler{
+		Repo:          repo,
+		ChatRepo:      chatRepo,
+		MessageRepo:   messageRepo,
+		FlashcardRepo: flashcardRepo,
+	}
 }
 
 // Login handles the login of a user
@@ -40,21 +55,25 @@ func NewUserHandler(repo repositories.UserRepository) *UserHandler {
 // @Success      200         {object}  object{token=string}
 // @Router       /user/login [post]
 func (h *UserHandler) Login(c *gin.Context) {
-	var user models.User
-	if err := c.ShouldBindJSON(&user); err != nil {
-		utils.RespondWithError(c, http.StatusBadRequest, err.Error())
+	var req struct {
+		Email    string `json:"email" binding:"required"`
+		Password string `json:"password" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.RespondWithError(c, http.StatusBadRequest, "Email e senha são obrigatórios")
 		return
 	}
 
-	result, err := h.Repo.FindByEmail(c, user.Email)
+	email := strings.TrimSpace(req.Email)
+	result, err := h.Repo.FindByEmail(c, email)
 	if err != nil {
-		utils.RespondWithError(c, http.StatusUnauthorized, "Invalid email")
+		utils.RespondWithError(c, http.StatusUnauthorized, "Invalid email or password")
 		return
 	}
 
-	err = bcrypt.CompareHashAndPassword([]byte(result.Password), []byte(user.Password))
+	err = bcrypt.CompareHashAndPassword([]byte(result.Password), []byte(req.Password))
 	if err != nil {
-		utils.RespondWithError(c, http.StatusUnauthorized, "Invalid password")
+		utils.RespondWithError(c, http.StatusUnauthorized, "Invalid email or password")
 		return
 	}
 
@@ -81,14 +100,22 @@ func (h *UserHandler) Login(c *gin.Context) {
 // @Failure      500  {object}  object{error=string}
 // @Router       /user [post]
 func (h *UserHandler) CreateUser(c *gin.Context) {
-	var user models.User
-	if err := c.ShouldBindJSON(&user); err != nil {
+	var req struct {
+		Name     string `json:"name" binding:"required"`
+		Email    string `json:"email" binding:"required,email"`
+		Password string `json:"password" binding:"required,min=6"`
+		Language string `json:"language"`
+		Level    string `json:"level"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
 		utils.RespondWithError(c, http.StatusBadRequest, err.Error())
 		return
 	}
 
+	email := strings.TrimSpace(req.Email)
+
 	// Check if a user with the same email already exists
-	_, err := h.Repo.FindByEmail(c, user.Email)
+	_, err := h.Repo.FindByEmail(c, email)
 	if err == nil {
 		utils.RespondWithError(c, http.StatusConflict, "User with this email already exists")
 		return
@@ -98,16 +125,21 @@ func (h *UserHandler) CreateUser(c *gin.Context) {
 		return
 	}
 
-	// Generate a unique ID for the user
-	user.ID = uuid.New().String()
-
 	// Hash the user's password
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(user.Password), bcrypt.DefaultCost)
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 	if err != nil {
 		utils.RespondWithError(c, http.StatusInternalServerError, "Failed to hash password")
 		return
 	}
-	user.Password = string(hashedPassword)
+
+	user := models.User{
+		ID:       uuid.New().String(),
+		Name:     strings.TrimSpace(req.Name),
+		Email:    email,
+		Password: string(hashedPassword),
+		Language: strings.TrimSpace(req.Language),
+		Level:    strings.TrimSpace(req.Level),
+	}
 
 	// Insert the user into the database
 	err = h.Repo.Create(c, user)
@@ -127,13 +159,20 @@ func (h *UserHandler) CreateUser(c *gin.Context) {
 // @Produce      json
 // @Param        id path string true "User ID"
 // @Success      200  {object}  models.User
+// @Failure      403  {object}  object{error=string}
 // @Failure      500  {object}  object{error=string}
 // @Router       /user/{id} [get]
 func (h *UserHandler) GetUsers(c *gin.Context) {
+	authUserID := middlewares.GetUserIDFromContext(c)
 	id := c.Param("id")
+	if authUserID == "" || authUserID != id {
+		utils.RespondWithError(c, http.StatusForbidden, "Forbidden")
+		return
+	}
+
 	user, err := h.Repo.FindByID(c, id)
 	if err != nil {
-		utils.RespondWithError(c, http.StatusInternalServerError, "Failed to get user")
+		utils.RespondWithError(c, http.StatusNotFound, "User not found")
 		return
 	}
 	utils.RespondWithJSON(c, http.StatusOK, gin.H{"user": user})
@@ -150,12 +189,25 @@ func (h *UserHandler) GetUsers(c *gin.Context) {
 // @Param        user body models.User true "User details"
 // @Success      200  {object}  object{message=string}
 // @Failure      400  {object}  object{error=string}
+// @Failure      403  {object}  object{error=string}
 // @Failure      500  {object}  object{error=string}
 // @Router       /user/{id} [put]
 func (h *UserHandler) UpdateUser(c *gin.Context) {
+	authUserID := middlewares.GetUserIDFromContext(c)
 	id := c.Param("id")
-	var user models.User
-	if err := c.ShouldBindJSON(&user); err != nil {
+	if authUserID == "" || authUserID != id {
+		utils.RespondWithError(c, http.StatusForbidden, "Forbidden")
+		return
+	}
+
+	var req struct {
+		Name     string `json:"name"`
+		Email    string `json:"email"`
+		Language string `json:"language"`
+		Level    string `json:"level"`
+		Password string `json:"password"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
 		utils.RespondWithError(c, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -163,21 +215,28 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 	// Preparar o documento de atualização apenas com campos fornecidos
 	updateDoc := bson.M{}
 
-	if user.Name != "" {
-		updateDoc["name"] = user.Name
+	if name := strings.TrimSpace(req.Name); name != "" {
+		updateDoc["name"] = name
 	}
-	if user.Email != "" {
-		updateDoc["email"] = user.Email
+	if email := strings.TrimSpace(req.Email); email != "" {
+		if existing, err := h.Repo.FindByEmail(c, email); err == nil && existing.ID != id {
+			utils.RespondWithError(c, http.StatusConflict, "Email already in use")
+			return
+		}
+		updateDoc["email"] = email
 	}
-	if user.Language != "" {
-		updateDoc["language"] = user.Language
+	if language := strings.TrimSpace(req.Language); language != "" {
+		updateDoc["language"] = language
 	}
-	if user.Level != "" {
-		updateDoc["level"] = user.Level
+	if level := strings.TrimSpace(req.Level); level != "" {
+		updateDoc["level"] = level
 	}
-	if user.Password != "" {
-		// Hash do novo password
-		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(user.Password), bcrypt.DefaultCost)
+	if req.Password != "" {
+		if len(req.Password) < 6 {
+			utils.RespondWithError(c, http.StatusBadRequest, "A senha deve ter pelo menos 6 caracteres")
+			return
+		}
+		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 		if err != nil {
 			utils.RespondWithError(c, http.StatusInternalServerError, "Failed to hash password")
 			return
@@ -211,8 +270,8 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 
 	utils.RespondWithJSON(c, http.StatusOK, gin.H{
 		"message": "User updated successfully",
-		"token": token,
-		"user": updatedUser,
+		"token":   token,
+		"user":    updatedUser,
 	})
 }
 
@@ -224,10 +283,31 @@ func (h *UserHandler) UpdateUser(c *gin.Context) {
 // @Produce      json
 // @Param        id path string true "User ID"
 // @Success      200  {object}  object{message=string}
+// @Failure      403  {object}  object{error=string}
 // @Failure      500  {object}  object{error=string}
 // @Router       /user/{id} [delete]
 func (h *UserHandler) DeleteUser(c *gin.Context) {
+	authUserID := middlewares.GetUserIDFromContext(c)
 	id := c.Param("id")
+	if authUserID == "" || authUserID != id {
+		utils.RespondWithError(c, http.StatusForbidden, "Forbidden")
+		return
+	}
+
+	if h.ChatRepo != nil {
+		if chats, err := h.ChatRepo.FindAllByUserID(c, id); err == nil {
+			for _, chat := range chats {
+				if h.MessageRepo != nil {
+					_ = h.MessageRepo.DeleteByChatID(c, chat.ID)
+				}
+				_ = h.ChatRepo.Delete(c, chat.ID)
+			}
+		}
+	}
+	if h.FlashcardRepo != nil {
+		_ = h.FlashcardRepo.DeleteByUserID(c, id)
+	}
+
 	err := h.Repo.Delete(c, id)
 	if err != nil {
 		utils.RespondWithError(c, http.StatusInternalServerError, "Failed to delete user")
@@ -280,6 +360,7 @@ func (h *UserHandler) ForgotPassword(c *gin.Context) {
 	updateDoc := bson.M{
 		"reset_code_hash":  string(codeHash),
 		"reset_expires_at": expiresAt,
+		"reset_attempts":   0,
 	}
 
 	if err := h.Repo.Update(c, user.ID, updateDoc); err != nil {
@@ -302,10 +383,10 @@ func (h *UserHandler) ResetPassword(c *gin.Context) {
 	var req struct {
 		Email       string `json:"email" binding:"required"`
 		Code        string `json:"code" binding:"required"`
-		NewPassword string `json:"new_password" binding:"required"`
+		NewPassword string `json:"new_password" binding:"required,min=6"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.RespondWithError(c, http.StatusBadRequest, "Preencha email, código e nova senha.")
+		utils.RespondWithError(c, http.StatusBadRequest, "Preencha email, código e nova senha (mínimo 6 caracteres).")
 		return
 	}
 
@@ -317,12 +398,40 @@ func (h *UserHandler) ResetPassword(c *gin.Context) {
 		return
 	}
 
+	if user.ResetAttempts >= maxPasswordResetAttempts {
+		_ = h.Repo.Update(c, user.ID, bson.M{
+			"reset_code_hash":  "",
+			"reset_expires_at": time.Time{},
+			"reset_attempts":   0,
+		})
+		utils.RespondWithError(c, http.StatusTooManyRequests, "Muitas tentativas incorretas. Solicite um novo código.")
+		return
+	}
+
 	if time.Now().UTC().After(user.ResetExpiresAt) {
+		_ = h.Repo.Update(c, user.ID, bson.M{
+			"reset_code_hash":  "",
+			"reset_expires_at": time.Time{},
+			"reset_attempts":   0,
+		})
 		utils.RespondWithError(c, http.StatusBadRequest, "O código de recuperação expirou. Solicite um novo código.")
 		return
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(user.ResetCodeHash), []byte(code)); err != nil {
+		nextAttempts := user.ResetAttempts + 1
+		if nextAttempts >= maxPasswordResetAttempts {
+			_ = h.Repo.Update(c, user.ID, bson.M{
+				"reset_code_hash":  "",
+				"reset_expires_at": time.Time{},
+				"reset_attempts":   0,
+			})
+			utils.RespondWithError(c, http.StatusTooManyRequests, "Muitas tentativas incorretas. Solicite um novo código.")
+			return
+		}
+		_ = h.Repo.Update(c, user.ID, bson.M{
+			"reset_attempts": nextAttempts,
+		})
 		utils.RespondWithError(c, http.StatusBadRequest, "Código de verificação incorreto.")
 		return
 	}
@@ -337,6 +446,7 @@ func (h *UserHandler) ResetPassword(c *gin.Context) {
 		"password":         string(hashedPassword),
 		"reset_code_hash":  "",
 		"reset_expires_at": time.Time{},
+		"reset_attempts":   0,
 	}
 
 	if err := h.Repo.Update(c, user.ID, updateDoc); err != nil {

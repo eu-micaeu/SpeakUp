@@ -1,24 +1,27 @@
 package routes
 
 import (
-    "github.com/gin-gonic/gin"
+	"time"
 
-    "speakup/pkg/handlers"
-    "speakup/pkg/middlewares"
+	"github.com/gin-gonic/gin"
+
+	"speakup/pkg/handlers"
+	"speakup/pkg/middlewares"
 )
 
 func ChatRoutes(router *gin.Engine, chatHandler *handlers.ChatHandler) {
-    chatRoutes := router.Group("api/chat")
-    {
-        // CRUD operations for chat
-        chatRoutes.POST("", middlewares.AuthMiddleware(), chatHandler.CreateChat)
-        chatRoutes.GET("/:id", middlewares.AuthMiddleware(), chatHandler.GetChatById)
-        chatRoutes.GET("/", middlewares.AuthMiddleware(), chatHandler.GetChats)
-        chatRoutes.PUT("/:id", middlewares.AuthMiddleware(), chatHandler.UpdateChat)
-        chatRoutes.DELETE("/:id", middlewares.AuthMiddleware(), chatHandler.DeleteChat)
+	chatRoutes := router.Group("api/chat")
+	chatRoutes.Use(middlewares.AuthMiddleware())
+	{
+		// CRUD operations for chat
+		chatRoutes.POST("", chatHandler.CreateChat)
+		chatRoutes.GET("/:id", chatHandler.GetChatById)
+		chatRoutes.GET("/", chatHandler.GetChats)
+		chatRoutes.PUT("/:id", chatHandler.UpdateChat)
+		chatRoutes.DELETE("/:id", chatHandler.DeleteChat)
 
-        // special routes
-        chatRoutes.GET("/user", middlewares.AuthMiddleware(), chatHandler.GetChatsByUserId)
-        chatRoutes.POST("/send", middlewares.AuthMiddleware(), chatHandler.SendTurn)
-    }
+		// special routes
+		chatRoutes.GET("/user", chatHandler.GetChatsByUserId)
+		chatRoutes.POST("/send", middlewares.RateLimitByUserOrIP(30, time.Minute), chatHandler.SendTurn)
+	}
 }
