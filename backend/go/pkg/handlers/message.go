@@ -215,9 +215,6 @@ func (h *MessageHandler) UpdateMessage(c *gin.Context) {
 	if message.CorrectedContent != "" {
 		updateDoc["corrected_content"] = message.CorrectedContent
 	}
-	if message.Explanation != "" {
-		updateDoc["explanation"] = message.Explanation
-	}
 	if message.Translation != "" {
 		updateDoc["translation"] = message.Translation
 	}

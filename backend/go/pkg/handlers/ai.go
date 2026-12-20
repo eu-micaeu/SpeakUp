@@ -93,15 +93,14 @@ func GenerateResponseCorrection(c *gin.Context) {
 		aiProvider = "ollama"
 	}
 	ctx := context.WithValue(c.Request.Context(), "aiProvider", aiProvider)
-	response, explanation, err := ai.GetCorrectionResponse(ctx, request.Message)
+	response, err := ai.GetCorrectionResponse(ctx, request.Message)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"response":    response,
-		"explanation": explanation,
+		"response": response,
 	})
 }
 

@@ -218,7 +218,7 @@ func (h *ChatHandler) DeleteChat(c *gin.Context) {
 
 // SendTurn orchestrates a complete conversation turn on the backend:
 // 1. Creates the chat (and generates topic) if chat_id is empty
-// 2. Proofreads and explains grammar corrections for the user's message
+// 2. Proofreads and corrects the user's message
 // 3. Saves the structured user message
 // 4. Generates the AI tutor response using recent chat history
 // 5. Translates the AI response into Brazilian Portuguese
@@ -294,7 +294,7 @@ func (h *ChatHandler) SendTurn(c *gin.Context) {
 		}
 	}
 
-	correctedText, explanationText, err := ai.GetCorrectionResponse(ctx, rawMessage)
+	correctedText, err := ai.GetCorrectionResponse(ctx, rawMessage)
 	if err != nil {
 		utils.RespondWithError(c, http.StatusInternalServerError, "Falha ao gerar correção: "+err.Error())
 		return
@@ -305,7 +305,6 @@ func (h *ChatHandler) SendTurn(c *gin.Context) {
 		ChatID:           chatID,
 		Content:          rawMessage,
 		CorrectedContent: correctedText,
-		Explanation:      explanationText,
 		Sender:           "user",
 		Type:             "request",
 		CreatedAt:        time.Now().UTC().Format(time.RFC3339Nano),

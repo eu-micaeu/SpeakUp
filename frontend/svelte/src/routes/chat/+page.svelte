@@ -31,7 +31,6 @@
         id: string;
         text: string;
         correctedText?: string;
-        explanation?: string;
         translation?: string;
         sender: "user" | "ai";
         type: "request" | "response";
@@ -41,7 +40,6 @@
     function mapApiMessage(m: any): Message {
         let rawContent: string = m.content || "";
         let correctedText: string | undefined = m.corrected_content;
-        let explanation: string | undefined = m.explanation;
         let translation: string | undefined = m.translation;
 
         // Backward compatibility if legacy concatenated string is encountered
@@ -59,7 +57,6 @@
             id: m.id,
             text: rawContent,
             correctedText,
-            explanation,
             translation,
             sender: m.sender,
             type: m.type,
@@ -825,12 +822,6 @@
         justify-content: space-between;
         gap: 1rem;
         margin-bottom: 0.25rem;
-    }
-
-    .explanationTextLine {
-        margin-top: 0.35rem;
-        color: #bbb;
-        line-height: 1.4;
     }
 
     .inlineTts {

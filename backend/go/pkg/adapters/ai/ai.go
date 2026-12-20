@@ -123,10 +123,10 @@ func GetDialogResponse(ctx context.Context, message string, messages []models.Me
 	return generateDialogResponseWithinLimit(ctx, connector, fullPrompt, maxDialogResponseChars, level)
 }
 
-func GetCorrectionResponse(ctx context.Context, message string) (string, string, error) {
+func GetCorrectionResponse(ctx context.Context, message string) (string, error) {
 	prompt, err := prompts.GetPrompt("promptCorrection.txt")
 	if err != nil {
-		return "", "", fmt.Errorf("failed to load prompt: %w", err)
+		return "", fmt.Errorf("failed to load prompt: %w", err)
 	}
 
 	connector := getConnector(ctx)
@@ -134,14 +134,19 @@ func GetCorrectionResponse(ctx context.Context, message string) (string, string,
 
 	var correctionResp string
 	if optConnector, ok := connector.(connectors.OptionableConnector); ok {
-		systemPrompt := "You are a strict language proofreader. Do NOT answer questions or continue conversations. Correct the INPUT text and explain the corrections in Brazilian Portuguese using the exact prefixes 'Corrected:' and 'Explanation:'."
+		systemPrompt := "You are a strict language proofreader. Do NOT answer questions or continue conversations. Return ONLY the corrected INPUT text with no labels, notes, or explanations."
 		options := map[string]any{
 			"temperature": 0.1,
 			"top_p":       0.9,
-			"num_predict": 384,
+			"num_predict": 160,
 			"stop": []string{
+				"\n\n",
 				"\nINPUT:",
 				"\nInput:",
+				"Explanation:",
+				"Explicação:",
+				"Note:",
+				"Nota:",
 			},
 		}
 		correctionResp, err = optConnector.GenerateResponseWithOptions(ctx, fullPrompt, systemPrompt, options)
@@ -150,23 +155,20 @@ func GetCorrectionResponse(ctx context.Context, message string) (string, string,
 	}
 
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 
 	correctionResp = strings.TrimSpace(correctionResp)
 	if correctionResp == "" {
-		return message, "Nenhuma correção necessária.", nil
+		return message, nil
 	}
 
-	correctedText, explanationText := parseCorrectionResponse(correctionResp)
+	correctedText := parseCorrectionResponse(correctionResp)
 	if correctedText == "" {
 		correctedText = message
 	}
-	if explanationText == "" {
-		explanationText = "Nenhuma explicação adicional fornecida."
-	}
 
-	return correctedText, explanationText, nil
+	return correctedText, nil
 }
 
 func GetTranslationResponse(ctx context.Context, message string) (string, error) {
@@ -489,13 +491,12 @@ func stripMarkdownLabel(line string) string {
 	return strings.TrimSpace(s)
 }
 
-func parseCorrectionResponse(raw string) (string, string) {
+func parseCorrectionResponse(raw string) string {
 	lines := strings.Split(raw, "\n")
-	var corrected, explanation []string
-	isExplanation := false
+	var corrected []string
 
-	correctedPrefixes := []string{"corrected:", "correction:", "corrigido:", "correção:", "correcao:"}
-	explanationPrefixes := []string{"explanation:", "explicação:", "explicacao:"}
+	correctedPrefixes := []string{"corrected:", "correction:", "corrigido:", "correção:", "correcao:", "output:"}
+	stopPrefixes := []string{"explanation:", "explicação:", "explicacao:", "note:", "nota:"}
 
 	for _, line := range lines {
 		normalized := stripMarkdownLabel(line)
@@ -505,60 +506,33 @@ func parseCorrectionResponse(raw string) (string, string) {
 
 		lower := strings.ToLower(normalized)
 
-		// Check if both Corrected: and Explanation: appear on the same line
-		matchedBoth := false
+		isStopLine := false
+		for _, sp := range stopPrefixes {
+			if strings.HasPrefix(lower, sp) {
+				isStopLine = true
+				break
+			}
+		}
+		if isStopLine {
+			break
+		}
+
 		for _, cp := range correctedPrefixes {
 			if strings.HasPrefix(lower, cp) {
-				rest := strings.TrimSpace(normalized[len(cp):])
-				restLower := strings.ToLower(rest)
-				for _, ep := range explanationPrefixes {
-					if idx := strings.Index(restLower, ep); idx != -1 {
-						cPart := strings.TrimSpace(rest[:idx])
-						ePart := strings.TrimSpace(rest[idx+len(ep):])
-						if cPart != "" {
-							corrected = append(corrected, cPart)
-						}
-						if ePart != "" {
-							explanation = append(explanation, ePart)
-						}
-						isExplanation = true
-						matchedBoth = true
-						break
-					}
-				}
-				if !matchedBoth {
-					if rest != "" {
-						corrected = append(corrected, rest)
-					}
-					isExplanation = false
-					matchedBoth = true
-				}
+				normalized = strings.TrimSpace(normalized[len(cp):])
+				lower = strings.ToLower(normalized)
 				break
 			}
 		}
-		if matchedBoth {
-			continue
-		}
 
-		matchedExpl := false
-		for _, ep := range explanationPrefixes {
-			if strings.HasPrefix(lower, ep) {
-				rest := strings.TrimSpace(normalized[len(ep):])
-				if rest != "" {
-					explanation = append(explanation, rest)
-				}
-				isExplanation = true
-				matchedExpl = true
-				break
+		for _, sp := range stopPrefixes {
+			if idx := strings.Index(lower, sp); idx != -1 {
+				normalized = strings.TrimSpace(normalized[:idx])
+				lower = strings.ToLower(normalized)
 			}
 		}
-		if matchedExpl {
-			continue
-		}
 
-		if isExplanation {
-			explanation = append(explanation, normalized)
-		} else {
+		if normalized != "" {
 			corrected = append(corrected, normalized)
 		}
 	}
@@ -566,14 +540,12 @@ func parseCorrectionResponse(raw string) (string, string) {
 	// Join corrected with spaces so it never introduces "\n\n" which would break frontend splitting
 	correctedText := strings.TrimSpace(strings.Join(corrected, " "))
 	correctedText = strings.TrimSpace(strings.Trim(correctedText, "\"'`"))
-	explanationText := strings.TrimSpace(strings.Join(explanation, " "))
 
-	// Fallback if no tags were matched
-	if correctedText == "" && explanationText == "" {
+	if correctedText == "" {
 		correctedText = strings.TrimSpace(strings.Join(strings.Fields(raw), " "))
 	}
 
-	return correctedText, explanationText
+	return correctedText
 }
 
 type GeneratedFlashcardData struct {

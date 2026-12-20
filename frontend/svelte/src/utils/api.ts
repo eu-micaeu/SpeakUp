@@ -45,7 +45,6 @@ export interface Message {
     chat_id: string;
     content: string;
     corrected_content?: string;
-    explanation?: string;
     translation?: string;
     sender: string;
     type: string;
@@ -61,7 +60,6 @@ export interface ChatTurnResponse {
 interface AIResponse {
     message: string;
     response: string;
-    explanation?: string;
 }
 
 interface User {

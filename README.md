@@ -12,7 +12,7 @@
 
 ## Descrição do Projeto
 
-O **SpeakUp** é um tutor de idiomas inteligente alimentado por IA que acompanha você em sua jornada de fluência. A plataforma analisa seus textos em tempo real, identificando erros gramaticais e de digitação, fornecendo correções e explicações detalhadas em português sobre cada alteração. 
+O **SpeakUp** é um tutor de idiomas inteligente alimentado por IA que acompanha você em sua jornada de fluência. A plataforma analisa seus textos em tempo real, identificando erros gramaticais e de digitação e fornecendo correções instantâneas.
 
 Além disso, o sistema conta com chat adaptativo baseado nos níveis do quadro europeu comum (CEFR), teste de nivelamento automático e a possibilidade de gravar áudio para praticar a fala e conversação.
 
@@ -21,7 +21,6 @@ Além disso, o sistema conta com chat adaptativo baseado nos níveis do quadro e
 ## Funcionalidades
 
 *   **Tutor de IA em Tempo Real:** Correção gramatical instantânea e contextualizada das mensagens digitadas.
-*   **Explicações Didáticas:** Para cada erro corrigido, a IA gera explicações em português detalhando a regra gramatical aplicada.
 *   **Chat Inteligente Adaptativo:** Converse com a IA no idioma de destino. A IA ajusta automaticamente a complexidade e vocabulário ao seu nível de proficiência.
 *   **Execução Local com Ollama:** Suporte nativo para executar localmente com **Ollama** via Docker (dev/prod).
 *   **Nivelamento Automático:** Questionário rápido de nivelamento (A1 a C1) durante o cadastro para definir o ponto de partida do aprendizado.
@@ -31,19 +30,44 @@ Além disso, o sistema conta com chat adaptativo baseado nos níveis do quadro e
 
 ---
 
-## Configuração de IA (Ollama)
+## Arquitetura de Software
 
-A execução da IA utiliza o **Ollama** (execução local totalmente offline/open-source via Docker):
+O **SpeakUp** adota uma **arquitetura híbrida**, combinando a divisão clássica em **3 camadas** na aplicação com uma organização orientada a **microsserviços por domínio** no backend:
 
-No arquivo `.env` (ou no Docker Compose):
+```mermaid
+flowchart TD
+    FE["1. Frontend (SvelteKit)"]
 
-```env
-# Define o provedor ativo
-AI_PROVIDER=ollama
+    subgraph BE["2. Backend (Go + Gin) — Módulos / Microsserviços"]
+        direction LR
+        U["User"]
+        C["Chat"]
+        M["Message"]
+        F["Flashcard"]
+        AI["AI"]
+    end
 
-# Configurações do Ollama
-OLLAMA_HOST=http://ollama:11434
-OLLAMA_MODEL=llama3.2:latest
+    DB[("3. Banco de Dados (MongoDB)")]
+
+    FE -->|"HTTP / REST + JWT"| BE
+    U --> DB
+    C --> DB
+    M --> DB
+    F --> DB
+    AI --> DB
 ```
 
-Ao rodar com `docker-compose -f docker-compose.dev.yml up -d` ou `docker-compose -f docker-compose.prod.yml up -d`, o serviço do Ollama será inicializado e baixará automaticamente o modelo especificado em `OLLAMA_MODEL`.
+### Arquitetura em 3 Camadas
+*   **Frontend (`frontend/svelte`):** Camada de apresentação desenvolvida em **SvelteKit**, responsável pela interface do usuário, gerenciamento de sessão, chat, flashcards e interação por voz.
+*   **Backend (`backend/go`):** Camada de aplicação e regras de negócio em **Go (Gin)**, responsável por autenticação JWT, segurança (CORS, rate limiting), orquestração das conversas, algoritmo SM-2 e integração com IA.
+*   **Banco de Dados (`MongoDB`):** Camada de persistência NoSQL que armazena usuários, conversas, mensagens e flashcards, acessada por meio de repositórios desacoplados (`pkg/repositories`).
+
+### Microsserviços por Domínio no Backend
+Dentro do backend, a aplicação é segmentada por domínios independentes, onde cada serviço possui suas próprias **rotas**, **handlers**, **modelos** e **repositórios**:
+*   **User:** Cadastro, login, autenticação JWT, perfil, exclusão de conta e recuperação de senha.
+*   **Chat:** Criação, listagem, atualização, exclusão de conversas e orquestração de turnos (`SendTurn`).
+*   **Message:** Armazenamento, consulta e histórico de mensagens por conversa.
+*   **Flashcard:** Gestão de cartões de estudo e cálculo de revisão espaçada (SuperMemo-2).
+*   **AI:** Correção gramatical, geração de diálogo adaptativo, tradução, criação de tópicos e integração com o provedor de IA (`pkg/adapters`).
+
+Essa abordagem híbrida une a **simplicidade estrutural** das 3 camadas (Frontend, Backend e Banco de Dados) com a **modularidade e baixo acoplamento** dos microsserviços por domínio no backend.

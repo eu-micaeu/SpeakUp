@@ -8,7 +8,6 @@ type Message struct {
 	ChatID           string `json:"chat_id" bson:"chat_id"`
 	Content          string `json:"content" bson:"content"`
 	CorrectedContent string `json:"corrected_content,omitempty" bson:"corrected_content,omitempty"`
-	Explanation      string `json:"explanation,omitempty" bson:"explanation,omitempty"`
 	Translation      string `json:"translation,omitempty" bson:"translation,omitempty"`
 	Sender           string `json:"sender" bson:"sender"`
 	Type             string `json:"type" bson:"type"`
