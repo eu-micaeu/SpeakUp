@@ -1,92 +1,230 @@
 <script lang="ts">
-    import { createEventDispatcher } from "svelte";
-    import { transcribeAudio } from "../utils/api";
+    import { createEventDispatcher, onDestroy, onMount } from "svelte";
 
     export let isRecording = false;
     export let disabled = false;
+    export let lang = "en-US";
 
-    const dispatch = createEventDispatcher();
+    interface SpeechRecognitionAlternativeLike {
+        transcript: string;
+        confidence: number;
+    }
 
-    let mediaRecorder: MediaRecorder | null = null;
-    let audioChunks: Blob[] = [];
+    interface SpeechRecognitionResultLike {
+        readonly isFinal: boolean;
+        readonly length: number;
+        [index: number]: SpeechRecognitionAlternativeLike;
+    }
+
+    interface SpeechRecognitionResultListLike {
+        readonly length: number;
+        [index: number]: SpeechRecognitionResultLike;
+    }
+
+    interface SpeechRecognitionEventLike extends Event {
+        readonly resultIndex: number;
+        readonly results: SpeechRecognitionResultListLike;
+    }
+
+    interface SpeechRecognitionErrorEventLike extends Event {
+        readonly error: string;
+        readonly message?: string;
+    }
+
+    interface SpeechRecognitionLike extends EventTarget {
+        lang: string;
+        continuous: boolean;
+        interimResults: boolean;
+        maxAlternatives: number;
+        onstart: ((this: SpeechRecognitionLike, ev: Event) => void) | null;
+        onresult: ((this: SpeechRecognitionLike, ev: SpeechRecognitionEventLike) => void) | null;
+        onerror: ((this: SpeechRecognitionLike, ev: SpeechRecognitionErrorEventLike) => void) | null;
+        onend: ((this: SpeechRecognitionLike, ev: Event) => void) | null;
+        start(): void;
+        stop(): void;
+        abort(): void;
+    }
+
+    type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
+
+    const dispatch = createEventDispatcher<{
+        audioRecorded: { text: string; error?: string };
+        transcript: { text: string };
+    }>();
+
+    let recognition: SpeechRecognitionLike | null = null;
+    let isSupported = false;
     let recordingTime = 0;
     let recordingInterval: number | null = null;
-    let currentStream: MediaStream | null = null;
-    let isTranscribing = false;
+    let finalTranscript = "";
+    let interimTranscript = "";
+    let lastErrorMessage: string | null = null;
+    let manualStop = false;
 
-    async function startRecording() {
-        try {
-            const stream = await navigator.mediaDevices.getUserMedia({
-                audio: true,
+    function getSpeechRecognitionCtor(): SpeechRecognitionConstructor | null {
+        if (typeof window === "undefined") return null;
+        const win = window as unknown as {
+            SpeechRecognition?: SpeechRecognitionConstructor;
+            webkitSpeechRecognition?: SpeechRecognitionConstructor;
+        };
+        return win.SpeechRecognition || win.webkitSpeechRecognition || null;
+    }
+
+    onMount(() => {
+        isSupported = getSpeechRecognitionCtor() !== null;
+    });
+
+    onDestroy(() => {
+        cleanupTimer();
+        if (recognition) {
+            try {
+                recognition.onresult = null;
+                recognition.onerror = null;
+                recognition.onend = null;
+                recognition.abort();
+            } catch {
+                // ignore cleanup errors
+            }
+            recognition = null;
+        }
+    });
+
+    function cleanupTimer() {
+        if (recordingInterval !== null) {
+            clearInterval(recordingInterval);
+            recordingInterval = null;
+        }
+    }
+
+    function mapRecognitionError(code: string): string {
+        switch (code) {
+            case "not-allowed":
+            case "service-not-allowed":
+                return "Permissão do microfone negada. Libere o acesso nas configurações do navegador.";
+            case "audio-capture":
+                return "Nenhum microfone encontrado. Verifique seu dispositivo de áudio.";
+            case "no-speech":
+                return "Nenhuma fala foi detectada. Tente falar mais perto do microfone.";
+            case "network":
+                return "Erro de rede no reconhecimento de voz do navegador. Verifique sua conexão.";
+            case "language-not-supported":
+                return `Idioma (${lang}) não suportado pelo reconhecimento de voz deste navegador.`;
+            default:
+                return "Não foi possível transcrever o áudio. Tente novamente ou digite abaixo.";
+        }
+    }
+
+    function startRecording() {
+        const SpeechRecognitionCtor = getSpeechRecognitionCtor();
+        if (!SpeechRecognitionCtor) {
+            dispatch("audioRecorded", {
+                text: "",
+                error: "Reconhecimento de voz não suportado neste navegador. Use Chrome, Edge ou Safari.",
             });
-            currentStream = stream;
-            mediaRecorder = new MediaRecorder(stream);
-            audioChunks = [];
-            recordingTime = 0;
+            return;
+        }
 
-            mediaRecorder.ondataavailable = (event) => {
-                if (event.data.size > 0) {
-                    audioChunks.push(event.data);
+        // Stop TTS playback so the microphone doesn't capture AI audio
+        if (typeof window !== "undefined" && "speechSynthesis" in window) {
+            window.speechSynthesis.cancel();
+        }
+
+        finalTranscript = "";
+        interimTranscript = "";
+        lastErrorMessage = null;
+        manualStop = false;
+        recordingTime = 0;
+
+        try {
+            const instance = new SpeechRecognitionCtor();
+            instance.lang = lang || "en-US";
+            instance.continuous = true;
+            instance.interimResults = true;
+            instance.maxAlternatives = 1;
+
+            instance.onstart = () => {
+                isRecording = true;
+                cleanupTimer();
+                recordingInterval = window.setInterval(() => {
+                    recordingTime++;
+                }, 1000);
+            };
+
+            instance.onresult = (event: SpeechRecognitionEventLike) => {
+                let finalChunk = "";
+                let interimChunk = "";
+
+                for (let i = event.resultIndex; i < event.results.length; i++) {
+                    const result = event.results[i];
+                    const piece = result[0]?.transcript || "";
+                    if (result.isFinal) {
+                        finalChunk += piece;
+                    } else {
+                        interimChunk += piece;
+                    }
+                }
+
+                if (finalChunk) {
+                    finalTranscript = `${finalTranscript} ${finalChunk}`.replace(/\s+/g, " ").trim();
+                }
+                interimTranscript = interimChunk.trim();
+
+                const liveText = `${finalTranscript} ${interimTranscript}`.replace(/\s+/g, " ").trim();
+                dispatch("transcript", { text: liveText });
+            };
+
+            instance.onerror = (event: SpeechRecognitionErrorEventLike) => {
+                if (event.error === "aborted" && manualStop) {
+                    return;
+                }
+                lastErrorMessage = mapRecognitionError(event.error);
+            };
+
+            instance.onend = () => {
+                cleanupTimer();
+                isRecording = false;
+                recognition = null;
+
+                const combined = `${finalTranscript} ${interimTranscript}`.replace(/\s+/g, " ").trim();
+                if (combined) {
+                    dispatch("audioRecorded", { text: combined });
+                } else {
+                    dispatch("audioRecorded", {
+                        text: "",
+                        error: lastErrorMessage || "Nenhuma fala foi detectada. Tente novamente.",
+                    });
                 }
             };
 
-            mediaRecorder.onstop = async () => {
-                const audioBlob = new Blob(audioChunks, { type: "audio/webm" });
-                console.log(
-                    "📹 Gravação parou. Tamanho do áudio:",
-                    audioBlob.size,
-                    "bytes",
-                );
-
-                // Parar o stream
-                if (currentStream) {
-                    currentStream.getTracks().forEach((track) => track.stop());
-                }
-
-                if (recordingInterval) {
-                    clearInterval(recordingInterval);
-                    recordingInterval = null;
-                }
-
-                // Transcrever áudio usando o backend
-                isTranscribing = true;
-                try {
-                    console.log("🔄 Enviando áudio para transcrição...");
-                    const text = await transcribeAudio(audioBlob);
-                    console.log("🎤 Texto transcrito:", text || "(vazio)");
-                    dispatch("audioRecorded", { text });
-                } catch (error) {
-                    console.error("❌ Erro ao transcrever áudio:", error);
-                    dispatch("audioRecorded", { text: "" });
-                } finally {
-                    isTranscribing = false;
-                }
-            };
-
-            mediaRecorder.start();
-            isRecording = true;
-
-            // Atualizar tempo de gravação
-            recordingInterval = window.setInterval(() => {
-                recordingTime++;
-            }, 1000);
+            recognition = instance;
+            instance.start();
         } catch (error) {
-            console.error("Erro ao acessar microfone:", error);
-            alert(
-                "Não foi possível acessar o microfone. Verifique as permissões.",
-            );
+            cleanupTimer();
+            isRecording = false;
+            recognition = null;
+            console.error("Erro ao iniciar reconhecimento de voz:", error);
+            dispatch("audioRecorded", {
+                text: "",
+                error: "Não foi possível iniciar o reconhecimento de voz.",
+            });
         }
     }
 
     function stopRecording() {
-        if (mediaRecorder && mediaRecorder.state !== "inactive") {
-            mediaRecorder.stop();
-            isRecording = false;
+        manualStop = true;
+        if (recognition) {
+            try {
+                recognition.stop();
+            } catch {
+                cleanupTimer();
+                isRecording = false;
+                recognition = null;
+            }
         }
     }
 
     function toggleRecording() {
-        if (isRecording || isTranscribing) {
+        if (isRecording) {
             stopRecording();
         } else {
             startRecording();
@@ -103,52 +241,18 @@
 <button
     class="audioButton"
     class:recording={isRecording}
-    class:transcribing={isTranscribing}
+    class:unsupported={!isSupported}
     on:click={toggleRecording}
-    disabled={disabled || isTranscribing}
+    {disabled}
     type="button"
-    aria-label={isRecording
-        ? "Parar gravação"
-        : isTranscribing
-          ? "Transcrevendo..."
-          : "Iniciar gravação"}
+    title={isRecording
+        ? "Parar gravação e enviar"
+        : isSupported
+          ? `Falar (${lang})`
+          : "Reconhecimento de voz indisponível neste navegador"}
+    aria-label={isRecording ? "Parar gravação" : "Iniciar gravação por voz"}
 >
-    {#if isTranscribing}
-        <div class="recordingIndicator">
-            <svg
-                width="24"
-                height="24"
-                viewBox="0 0 24 24"
-                fill="currentColor"
-                class="spinner"
-            >
-                <circle
-                    cx="12"
-                    cy="12"
-                    r="10"
-                    stroke="currentColor"
-                    stroke-width="4"
-                    fill="none"
-                    stroke-dasharray="31.416"
-                    stroke-dashoffset="31.416"
-                >
-                    <animate
-                        attributeName="stroke-dasharray"
-                        dur="2s"
-                        values="0 31.416;15.708 15.708;0 31.416"
-                        repeatCount="indefinite"
-                    />
-                    <animate
-                        attributeName="stroke-dashoffset"
-                        dur="2s"
-                        values="0;-15.708;-31.416"
-                        repeatCount="indefinite"
-                    />
-                </circle>
-            </svg>
-            <span class="recordingTime">...</span>
-        </div>
-    {:else if isRecording}
+    {#if isRecording}
         <div class="recordingIndicator">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
                 <rect x="6" y="6" width="12" height="12" rx="2" />
@@ -191,13 +295,13 @@
         cursor: not-allowed;
     }
 
+    .audioButton.unsupported {
+        opacity: 0.6;
+    }
+
     .audioButton.recording {
         color: #ff4444;
         animation: pulse 1.5s ease-in-out infinite;
-    }
-
-    .audioButton.transcribing {
-        color: #4caf50;
     }
 
     @keyframes pulse {

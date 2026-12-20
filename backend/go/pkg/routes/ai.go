@@ -17,6 +17,5 @@ func AIRoutes(router *gin.Engine) {
 		aiRoutes.POST("/generate-response-correction", handlers.GenerateResponseCorrection)
 		aiRoutes.POST("/generate-response-translation", handlers.GenerateResponseTranslate)
 		aiRoutes.POST("/generate-response-topic", handlers.GenerateResponseTopic)
-		aiRoutes.POST("/transcribe-audio", handlers.TranscribeAudio)
 	}
 }

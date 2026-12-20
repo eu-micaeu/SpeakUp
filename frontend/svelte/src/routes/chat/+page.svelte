@@ -75,9 +75,13 @@
     let chatBodyRef: HTMLDivElement;
     let isRecording = false;
     let showTranscriptionNotice = false;
+    let transcriptionNoticeMessage = "";
+    let transcriptionNoticeTimer: ReturnType<typeof setTimeout> | null = null;
+    let practicingLanguage = "en-US";
 
     onMount(() => {
         if (!requireAuthOrRedirect()) return;
+        practicingLanguage = getPracticingLanguage();
 
         (async () => {
             try {
@@ -212,25 +216,28 @@
         }
     }
 
-    function handleAudioRecorded(event: CustomEvent<{ text: string }>) {
-        const { text } = event.detail;
-        console.log("📨 Evento audioRecorded recebido no chat:", { text });
+    function handleAudioTranscript(event: CustomEvent<{ text: string }>) {
+        inputMessage = event.detail.text;
+    }
+
+    function handleAudioRecorded(event: CustomEvent<{ text: string; error?: string }>) {
+        const { text, error } = event.detail;
         if (text && text.trim()) {
             inputMessage = text.trim();
-            console.log("✅ Enviando mensagem transcrita automaticamente");
-            // Enviar automaticamente após transcrição bem-sucedida
+            showTranscriptionNotice = false;
             handleSend();
         } else {
-            console.log(
-                "ℹ️ Nenhum texto transcrito. Campo de texto disponível para digitação manual.",
-            );
-            // Mostrar notificação visual temporária
+            inputMessage = "";
+            transcriptionNoticeMessage =
+                error || "Nenhuma fala foi detectada. Digite sua mensagem abaixo.";
             showTranscriptionNotice = true;
-            setTimeout(() => {
+            if (transcriptionNoticeTimer) {
+                clearTimeout(transcriptionNoticeTimer);
+            }
+            transcriptionNoticeTimer = setTimeout(() => {
                 showTranscriptionNotice = false;
-            }, 4000);
+            }, 5000);
         }
-        // Se não houver transcrição, o campo de texto fica disponível para digitação manual
     }
 
     $: sidebarChats = chats
@@ -551,7 +558,8 @@
                     />
                 </svg>
                 <span
-                    >Transcrição indisponível. Digite sua mensagem abaixo.</span
+                    >{transcriptionNoticeMessage ||
+                        "Transcrição indisponível. Digite sua mensagem abaixo."}</span
                 >
             </div>
         {/if}
@@ -560,7 +568,9 @@
             <div class="inputBox">
                 <input
                     type="text"
-                    placeholder="Digite sua mensagem aqui..."
+                    placeholder={isRecording
+                        ? "Ouvindo... fale agora e clique para enviar"
+                        : "Digite sua mensagem aqui..."}
                     bind:value={inputMessage}
                     on:keydown={(e) =>
                         e.key === "Enter" &&
@@ -572,6 +582,8 @@
                 <AudioRecorder
                     bind:isRecording
                     disabled={isSending}
+                    lang={practicingLanguage}
+                    on:transcript={handleAudioTranscript}
                     on:audioRecorded={handleAudioRecorded}
                 />
                 <button
@@ -747,8 +759,8 @@
         justify-content: flex-start;
     }
 
-    .userMessage div,
-    .botMessage div {
+    .userMessage > div,
+    .botMessage > div {
         max-width: 32rem;
         background-color: #222;
         color: white;
@@ -756,7 +768,7 @@
         border-radius: 0.5rem;
     }
 
-    .botMessage div {
+    .botMessage > div {
         position: relative;
         background-color: #1f1f1f;
         color: #e0e0e0;
@@ -764,7 +776,7 @@
         padding-right: 2.5rem !important;
     }
 
-    .userMessage div {
+    .userMessage > div {
         color: white;
         border-radius: 20px 0 20px 20px;
     }

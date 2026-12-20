@@ -177,16 +177,47 @@ func GetTranslationResponse(ctx context.Context, message string) (string, error)
 		return "", fmt.Errorf("failed to load prompt: %w", err)
 	}
 
+	trimmed := strings.TrimSpace(message)
+	if trimmed == "" {
+		return "", fmt.Errorf("empty input message")
+	}
+
 	connector := getConnector(ctx)
-	fullPrompt := fmt.Sprintf("%s\n\nINPUT:\n%s\n\nOUTPUT:", prompt, strings.TrimSpace(message))
 
 	var response string
-	if optConnector, ok := connector.(connectors.OptionableConnector); ok {
-		systemPrompt := "You are a strict translation engine. Translate the INPUT text into natural Brazilian Portuguese and return ONLY the translated text. Never answer questions or add labels."
+	if chatConnector, ok := connector.(connectors.ChatConnector); ok {
+		messages := []connectors.ChatMessage{
+			{Role: "system", Content: strings.TrimSpace(prompt)},
+			{Role: "user", Content: "Traduza para português do Brasil:\nThat's awesome! Do you play it every day?"},
+			{Role: "assistant", Content: "Isso é incrível! Você joga isso todos os dias?"},
+			{Role: "user", Content: "Traduza para português do Brasil:\nPizza is delicious! What is your favorite topping?"},
+			{Role: "assistant", Content: "Pizza é deliciosa! Qual é o seu sabor favorito?"},
+			{Role: "user", Content: "Traduza para português do Brasil:\nI'm sorry to hear that. How are you feeling now?"},
+			{Role: "assistant", Content: "Sinto muito em ouvir isso. Como você está se sentindo agora?"},
+			{Role: "user", Content: "Traduza para português do Brasil:\nCan you explain how this works?"},
+			{Role: "assistant", Content: "Você pode explicar como isso funciona?"},
+			{Role: "user", Content: "Traduza para português do Brasil:\n" + trimmed},
+		}
 		options := map[string]any{
-			"temperature": 0.1,
+			"temperature": 0.0,
 			"top_p":       0.9,
-			"num_predict": 256,
+			"num_predict": 200,
+			"stop": []string{
+				"\n\n",
+				"Explanation:",
+				"Explicação:",
+				"Note:",
+				"Nota:",
+			},
+		}
+		response, err = chatConnector.GenerateChatWithOptions(ctx, messages, options)
+	} else if optConnector, ok := connector.(connectors.OptionableConnector); ok {
+		fullPrompt := fmt.Sprintf("%s\n\nINPUT:\n%s\n\nOUTPUT:", prompt, trimmed)
+		systemPrompt := strings.TrimSpace(prompt)
+		options := map[string]any{
+			"temperature": 0.0,
+			"top_p":       0.9,
+			"num_predict": 200,
 			"stop": []string{
 				"\n\n",
 				"\nINPUT:",
@@ -199,6 +230,7 @@ func GetTranslationResponse(ctx context.Context, message string) (string, error)
 		}
 		response, err = optConnector.GenerateResponseWithOptions(ctx, fullPrompt, systemPrompt, options)
 	} else {
+		fullPrompt := fmt.Sprintf("%s\n\nINPUT:\n%s\n\nOUTPUT:", prompt, trimmed)
 		response, err = connector.GenerateResponse(ctx, fullPrompt)
 	}
 
